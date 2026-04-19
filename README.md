@@ -25,7 +25,7 @@ Access your [LiveLonger (活更久)](https://longevia.cn) health data directly i
 ## Installation
 
 ```bash
-npx skills add wangleidog/livelonger-health-skill
+npx skills add nico112358/livelonger-health-skill
 ```
 
 ## Configuration
