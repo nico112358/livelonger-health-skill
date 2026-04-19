@@ -1,8 +1,10 @@
 # LiveLonger Health Skill
 
-AI 健康管家 — 在 Claude Code 中访问你的「活更久」App 健康数据。
+AI 健康管家 — 让 Claude Code、OpenClaw 等 AI 助手访问你的「活更久」App 健康数据。
 
-Access your [LiveLonger (活更久)](https://longevia.cn) health data directly in Claude Code conversations.
+Access your [LiveLonger (活更久)](https://longevia.cn) health data directly in AI assistant conversations (Claude Code, OpenClaw, etc.).
+
+**还没有活更久 App？** 前往 [App Store 下载](https://apps.apple.com/app/id6740261825)，注册账号并开通会员即可使用。
 
 ## Features
 
