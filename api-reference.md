@@ -73,67 +73,106 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 
 ---
 
-## GET /markers
+## GET /markers/catalog
 
-查询健康指标记录，支持筛选和趋势分析。
+返回 marker 目录（id + 中文名 + 别名 + 分类 + 范围），供 AI agent 在不确定 marker_id 时反查。**不要凭记忆猜 marker_id，先查目录。**
 
 **参数：**
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `marker_id` | string | null | 指标 ID（见下方枚举表） |
-| `category` | string | null | 分类（见下方枚举表） |
+| `category` | string | null | 同 `/markers`，支持别名（lipids→cardiovascular 等） |
+| `marker_ids` | string | null | 只查指定的 marker（逗号分隔） |
+| `include_reference` | bool | false | 是否带 description / interpretation |
+| `only_user_recorded` | bool | false | true 时只列该用户实际有记录的 marker |
+
+**响应结构：**
+
+```json
+{
+  "categories": [
+    {"id": "cardiovascular", "name": "心血管指标", "name_en": "Cardiovascular", "marker_count": 12}
+  ],
+  "markers": [
+    {
+      "id": "tc",
+      "name": "总胆固醇",
+      "short_name": "TC",
+      "aliases": ["总胆固醇", "胆固醇"],
+      "category_id": "cardiovascular",
+      "unit": "mmol/L",
+      "normal_range": {"min": 3.0, "max": 5.2},
+      "optimal_range": {"min": 3.5, "max": 4.5},
+      "is_qualitative": false,
+      "reference_info": null
+    }
+  ],
+  "total_count": 82
+}
+```
+
+---
+
+## GET /markers
+
+查询健康指标记录，支持筛选、批量查询和趋势分析。
+
+**参数：**
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `marker_id` | string | null | 单个指标 ID（见下方常见枚举） |
+| `marker_ids` | string | null | **批量**查询，逗号分隔（如 `tc,ldl,hdl,tg`），优先于 marker_id |
+| `category` | string | null | 分类，支持别名（见下方） |
 | `start_date` | datetime | null | 起始日期（ISO 格式） |
 | `end_date` | datetime | null | 结束日期 |
 | `include_trend` | bool | false | 是否计算趋势 |
+| `include_reference` | bool | null | 是否带 reference_info；null=跟随 include_trend（兼容老 client）；显式 false 强制省略 |
 | `limit` | int | 50 | 返回条数（1-200） |
 
-### marker_id 枚举
+### 常见 marker_id（**不完整列表，权威以 `/markers/catalog` 为准**）
 
-| ID | 中文名 | 分类 |
+| ID | 中文名 | 真实 category_id |
 |----|--------|------|
-| `crp` | C反应蛋白 | inflammation |
+| `hs_crp` / `crp` | 超敏C反应蛋白 / C反应蛋白 | inflammation |
 | `fasting_glucose` | 空腹血糖 | glucose |
 | `hba1c` | 糖化血红蛋白 | glucose |
 | `insulin` | 胰岛素 | glucose |
-| `cholesterol_total` | 总胆固醇 | lipids |
-| `ldl` | 低密度脂蛋白 | lipids |
-| `hdl` | 高密度脂蛋白 | lipids |
-| `triglycerides` | 甘油三酯 | lipids |
-| `alt` | 谷丙转氨酶 | liver |
-| `ast` | 谷草转氨酶 | liver |
-| `uric_acid` | 尿酸 | kidney |
+| `tc` | 总胆固醇 | cardiovascular |
+| `ldl` | 低密度脂蛋白胆固醇 | cardiovascular |
+| `hdl` | 高密度脂蛋白胆固醇 | cardiovascular |
+| `tg` | 甘油三酯 | cardiovascular |
+| `sdldl` | 小而密低密度脂蛋白 | cardiovascular |
+| `apob` | 载脂蛋白B | cardiovascular |
+| `apoa1` | 载脂蛋白A1 | cardiovascular |
+| `lpa` | 脂蛋白(a) | cardiovascular |
+| `alt` | 谷丙转氨酶 | organ |
+| `ast` | 谷草转氨酶 | organ |
+| `uric_acid` | 尿酸 | organ |
 | `homocysteine` | 同型半胱氨酸 | cardiovascular |
-| `vitamin_d` | 维生素D | nutrition |
-| `ferritin` | 铁蛋白 | nutrition |
-| `tsh` | 促甲状腺激素 | thyroid |
-| `cortisol` | 皮质醇 | hormone |
-| `testosterone` | 睾酮 | hormone |
-| `estradiol` | 雌二醇 | hormone |
-| `blood_pressure_systolic` | 收缩压 | cardiovascular |
-| `blood_pressure_diastolic` | 舒张压 | cardiovascular |
-| `heart_rate` | 心率 | cardiovascular |
-| `weight` | 体重 | body_composition |
-| `bmi` | BMI | body_composition |
-| `body_fat` | 体脂率 | body_composition |
-| `waist_circumference` | 腰围 | body_composition |
+| `vitamin_d` | 维生素D | basic |
+| `ferritin` | 铁蛋白 | blood |
+| `tsh` | 促甲状腺激素 | hormone |
+| `cortisol` / `testosterone` / `estradiol` | 皮质醇 / 睾酮 / 雌二醇 | hormone |
+| `blood_pressure_systolic` / `blood_pressure_diastolic` / `heart_rate` | 血压 / 心率 | cardiovascular |
+| `weight` / `bmi` / `body_fat` / `waist_circumference` | 体重 / BMI / 体脂 / 腰围 | metabolism |
 
-### category 枚举
+> ⚠️ 老文档曾列出 `cholesterol_total` 和 `triglycerides`，**这些不是有效 marker_id**，请使用 `tc` 和 `tg`。
 
-| 分类 | 中文名 | 包含指标 |
-|------|--------|---------|
-| `inflammation` | 炎症 | crp |
-| `glucose` | 血糖 | fasting_glucose, hba1c, insulin |
-| `lipids` | 血脂 | cholesterol_total, ldl, hdl, triglycerides |
-| `liver` | 肝功能 | alt, ast |
-| `kidney` | 肾功能 | uric_acid |
-| `thyroid` | 甲状腺 | tsh |
-| `hormone` | 内分泌 | cortisol, testosterone, estradiol |
-| `cardiovascular` | 心血管 | homocysteine, blood_pressure_systolic, blood_pressure_diastolic, heart_rate |
-| `body_composition` | 身体成分 | weight, bmi, body_fat, waist_circumference |
-| `nutrition` | 营养 | vitamin_d, ferritin |
+### category 别名映射（自动解析）
 
-**响应结构：**
+| 输入（别名） | 解析为（真实 id） |
+|---|---|
+| `lipids` / `lipid` / `lipid_panel` / `cholesterol` | `cardiovascular` |
+| `liver` / `kidney` | `organ` |
+| `thyroid` | `hormone` |
+| `vitamins` / `vitamin` / `nutrition` | `basic` |
+| `body_composition` | `metabolism` |
+| `tumor_marker` / `tumor_markers` | `tumor` |
+
+真实 category_id 共 12 个：`basic`, `inflammation`, `glucose`, `cardiovascular`, `metabolism`, `digestive`, `organ`, `blood`, `tumor`, `hormone`, `immune`, `other`。
+
+### 响应结构（单查 marker_id）
 
 ```json
 {
@@ -143,14 +182,12 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
       "marker_name": "C反应蛋白",
       "category": "inflammation",
       "value": 1.2,
-      "qualitative_result": null,
       "unit": "mg/L",
-      "recorded_at": "2025-04-01",
+      "recorded_at": "2025-04-01T00:00:00+00:00",
       "source": "report",
       "status": "normal",
       "normal_range": {"min": 0, "max": 3},
-      "optimal_range": {"min": 0, "max": 1},
-      "notes": null
+      "optimal_range": {"min": 0, "max": 1}
     }
   ],
   "trend": {
@@ -162,6 +199,7 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
     "first_value": 2.1,
     "last_value": 1.2
   },
+  "trends": null,
   "total_count": 5,
   "reference_info": {
     "marker_id": "crp",
@@ -169,9 +207,33 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
     "description": "...",
     "interpretation": "...",
     "recommended_check_days": 90
-  }
+  },
+  "reference_infos": null
 }
 ```
+
+### 响应结构（批量 marker_ids）
+
+`trend` / `reference_info` 改为对应的 `trends` / `reference_infos` 字典：
+
+```json
+{
+  "records": [...],
+  "trend": null,
+  "trends": {
+    "ldl": {"direction": "worsening", "change_percent": 20.1, "data_points": 10, ...},
+    "tg":  {"direction": "improving", "change_percent": -29.2, "data_points": 10, ...}
+  },
+  "total_count": 30,
+  "reference_info": null,
+  "reference_infos": {"ldl": {...}, "tg": {...}}
+}
+```
+
+### 错误处理
+
+- **未知 marker_id**：返回 200 + 空 records（不再 500）
+- **未知 category**：返回 200 + 空 records（pass-through，让 DB 自然过滤）
 
 ---
 
@@ -216,7 +278,12 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
     "total_meals": 30,
     "avg_score": 72,
     "avg_daily_calories": 1850,
-    "inflammation_breakdown": {...},
+    "inflammation_breakdown": {
+      "avg_anti_inflammatory_percent": 47.7,
+      "avg_neutral_percent": 31.4,
+      "avg_pro_inflammatory_percent": 20.9,
+      "meals_counted": 28
+    },
     "top_foods": ["鸡蛋", "西兰花", "燕麦"]
   },
   "total_count": 30

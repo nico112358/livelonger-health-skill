@@ -70,7 +70,8 @@ export LIVELONGER_API_KEY="lv_live_xxx"
 | 接口 | 用途 | 何时调用 |
 |------|------|---------|
 | `GET /health-profile` | 用户健康画像（基础信息 + 目标 + 最新指标 + 数据统计） | 对话开始时、需要全局概览时 |
-| `GET /markers` | 健康指标记录（支持筛选和趋势分析） | 用户询问具体指标时 |
+| `GET /markers/catalog` | 全部 marker_id + 中文名 + 别名 + 分类目录 | 不确定 marker_id 时、首次对话时 |
+| `GET /markers` | 健康指标记录（支持单查 / 批量 / 筛选 / 趋势分析） | 用户询问具体指标时 |
 | `GET /diet` | 饮食记录和营养分析 | 饮食分析、营养评估时 |
 | `GET /lifestyle` | 运动 / 睡眠 / 健康日记 | 生活方式分析时 |
 | `GET /reports` | 体检报告摘要和 AI 解读 | 体检解读时 |
@@ -79,16 +80,28 @@ export LIVELONGER_API_KEY="lv_live_xxx"
 
 ### 常用参数
 
-**GET /markers**
-- `marker_id` — crp, fasting_glucose, hba1c, cholesterol_total, ldl, hdl, triglycerides, alt, ast, uric_acid, homocysteine, vitamin_d, ferritin, tsh, cortisol, testosterone, estradiol, insulin, blood_pressure_systolic, blood_pressure_diastolic, heart_rate, weight, bmi, body_fat, waist_circumference
-- `category` — inflammation, glucose, lipids, liver, kidney, thyroid, hormone, cardiovascular, body_composition, nutrition
+**GET /markers/catalog**（推荐首次对话时调用，避免对错 marker_id）
+- `category` — 同 `/markers` 支持的 category 与别名；不传返回全集
+- `marker_ids` — 只查这几个 marker 的目录（逗号分隔）
+- `only_user_recorded=true` — 只列该用户实际有记录的指标
+- `include_reference=true` — 带 description / interpretation（Medicine 3.0 解读）
+
+**GET /markers**（数据查询）
+- `marker_id` — 单查，如 `tc`（总胆固醇）、`ldl`、`hdl`、`tg`（甘油三酯）、`hs_crp`、`fasting_glucose`、`hba1c`、`vitamin_d`、`tsh`、`apob`、`apoa1`、`lpa`、`sdldl`
+  - ⚠️ marker_id 是后端权威 id；**不确定时先调 `/markers/catalog?marker_ids=想要的`** 或 `/search?q=中文名&types=markers` 反查，不要凭直觉拼（例如总胆固醇是 `tc` 不是 `cholesterol_total`）
+  - 未知 marker_id 不再 500，返回空 records
+- `marker_ids` — **批量**查询，逗号分隔（如 `tc,ldl,hdl,tg,sdldl,apob`）。比串行 N 个请求快 N 倍
+- `category` — 支持以下值（含别名，自动映射到真实 category_id）：
+  - 真实 id：`cardiovascular`, `inflammation`, `glucose`, `metabolism`, `organ`, `hormone`, `basic`, `blood`, `tumor`, `immune`, `digestive`, `other`
+  - 常用别名：`lipids` / `lipid` → cardiovascular；`liver` / `kidney` → organ；`thyroid` → hormone；`vitamins` / `nutrition` → basic；`body_composition` → metabolism；`tumor_marker(s)` → tumor
 - `start_date`, `end_date` — ISO 日期（如 `2025-01-01`）
-- `include_trend=true` — 计算趋势方向和变化率
+- `include_trend=true` — 计算趋势方向和变化率（单查返回 `trend`，批量返回 `trends` 字典）
+- `include_reference` — 是否返回长描述。默认行为：`include_trend=true` 自动带（兼容老 client）；**长对话/批量场景建议显式传 `include_reference=false` 节省 token**
 - `limit` — 默认 50，最大 200
 
 **GET /diet**
 - `meal_type` — breakfast / lunch / dinner / snack / late_night_snack
-- `include_nutrition=true`（默认）, `include_stats=true`
+- `include_nutrition=true`（默认）, `include_stats=true`（stats 现已包含 `inflammation_breakdown` 三项百分比平均 + 餐数）
 - `limit` — 默认 20，最大 100
 
 **GET /lifestyle**
@@ -122,10 +135,12 @@ export LIVELONGER_API_KEY="lv_live_xxx"
 
 ### 场景 2：指标查询与趋势分析
 
-1. 调用 `GET /markers?marker_id=xxx&include_trend=true`
-2. 分析：当前值 vs 正常范围 vs 最佳范围、趋势方向、变化幅度
-3. 如果异常，关联查询饮食和运动数据
-4. 给出具体建议：饮食调整、生活方式、建议复查时间
+1. **不确定 marker_id 时**先调 `GET /markers/catalog?marker_ids=想要的中文对应的英文id` 或 `GET /search?q=中文名&types=markers` 反查
+2. 单指标：`GET /markers?marker_id=xxx&include_trend=true`
+3. **同时分析多个指标（如全套血脂）：批量** `GET /markers?marker_ids=tc,ldl,hdl,tg,sdldl&include_trend=true&include_reference=false`
+4. 分析：当前值 vs 正常范围 vs 最佳范围、趋势方向、变化幅度
+5. 如果异常，关联查询饮食和运动数据
+6. 给出具体建议：饮食调整、生活方式、建议复查时间
 
 ### 场景 3：饮食分析与建议
 
