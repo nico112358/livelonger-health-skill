@@ -8,11 +8,104 @@ https://longevia.cn/api/v1/open
 
 ## Authentication
 
-All requests require a Bearer token in the Authorization header:
+All requests require a Bearer token in the Authorization header. Always append `-w '\n%{http_code}'` so the agent can read the HTTP status from the last line — with `-s` alone, a 401/403 only returns an error JSON body and is indistinguishable from a normal empty result:
 
 ```bash
-curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/v1/open/<endpoint>"
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/<endpoint>"
 ```
+
+最后一行为 HTTP 状态码：`200` = 正常数据；`401`/`403`/`429` 按本文末《错误响应》表处理，不要把错误 body 当数据解读。
+
+**限流：** 每个响应都带 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset` 头（按分钟窗口）。数据类接口（除 `/search` 外全部）30/分钟·500/小时；`/search` 单独限流 10/分钟·100/小时；均按 Key 计。超限返回 `429 {code:"rate_limited"}` + `Retry-After` 头（秒）。想一次性查配额/过期状态用 `GET /usage`（不消耗配额）。
+
+---
+
+## 粒度参数 `view`（省 token）
+
+`GET /markers`、`/diet`、`/lifestyle`、`/goals`、`/meal-responses` 都支持 `view`：
+
+| `view` | 返回 |
+|--------|------|
+| `summary` | 只回汇总（每指标 rollup / 仅 stats / 每类型聚合 / 按食物档案），**无逐条** |
+| `compact`（默认） | 精简字段的逐条行 |
+| `full` | 全字段明细 |
+
+**先 `GET /overview` 开场 → 需要某域用 `?view=summary` → 要行用默认 compact → 深挖单项 `?view=full`。**
+
+向后兼容：`/markers` 传 `include_trend`/`include_reference`、`/diet` 传 `include_nutrition=true`/`include_stats=true` 而未显式指定 `view` 时，按 `full` 处理。`/glucose` 沿用 `granularity=daily|raw`（`daily≈summary`、`raw≈full`）。非法 `view` 返回 422 `{code:"invalid_view"}`。
+
+---
+
+## GET /overview
+
+跨域**精简**快照，一次拿到全局，供对话开场定位、再按需下钻。
+
+**参数：** 无
+
+**响应结构：**
+
+```json
+{
+  "basic_info": { "nickname": "...", "age": 35, "bmi": 22.9, "membership_tier": "premium" },
+  "data_summary": { "total_marker_records": 42, "total_meals_logged": 120, "...": "..." },
+  "followed_marker_ids": ["ldl", "crp"],
+  "markers_summary": [
+    { "marker_id": "ldl", "marker_name": "低密度脂蛋白", "latest_value": 3.1, "unit": "mmol/L",
+      "status": "borderline", "count": 5, "min": 2.9, "max": 3.6, "avg": 3.2,
+      "trend": { "direction": "improving", "change_percent": -8.5, "data_points": 5 } }
+  ],
+  "lifestyle_summary": {
+    "exercise": { "count": 12, "total_duration_minutes": 430, "total_calories": 3100, "by_activity": {"散步": {"count": 8, "minutes": 240}} },
+    "sleep": { "count": 20, "avg_duration_hours": 7.1, "avg_sleep_score": 82 },
+    "diary": { "count": 6, "latest_date": "2026-06-14T..." }
+  },
+  "glucose": { "granularity": "daily", "days": [ { "date": "2026-06-15", "mean": 5.6, "tir": 92, "cv": 24, "gmi": 5.4 } ] },
+  "goals": [ { "client_id": "...", "theme_name": "...", "phase": "active", "behavior_count": 4, "milestone_count": 3 } ],
+  "composite_score": { "overall": 78, "level": "良好", "data_completeness": 0.7, "components": [ {"key": "cardiovascular", "name": "心血管", "score": 72, "available": true} ] },
+  "generated_at": "2026-06-17T..."
+}
+```
+
+`markers_summary` 仅汇总用户**关注指标**（无关注则为空，此时用 `GET /markers?view=summary` 自行汇总）。无 CGM 时 `glucose` 可能为空。
+
+---
+
+## GET /usage
+
+当前 API Key 状态、会员信息，以及数据/搜索两类请求的限流配额与**当前窗口剩余**（本调用本身不消耗配额）。用于自适应限速，或收到 429 后向用户解释还要等多久。
+
+**参数：** 无
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/usage"
+```
+
+**响应结构：**
+
+```json
+{
+  "key": {
+    "prefix": "lv_live_ab12",
+    "name": "我的 Claude Key",
+    "scopes": ["read", "write"],
+    "created_at": "2026-05-01T00:00:00+00:00",
+    "last_used_at": "2026-07-02T08:00:00+00:00",
+    "expires_at": "2026-11-01T00:00:00+00:00",
+    "is_expired": false,
+    "days_until_expiry": 121
+  },
+  "membership": { "tier": "premium", "is_member": true, "expires_at": "2026-12-01T00:00:00+00:00" },
+  "rate_limits": {
+    "open-api": { "limit_per_minute": 30, "limit_per_hour": 500, "remaining_minute": 28, "remaining_hour": 470, "reset_after_seconds": 42 },
+    "open-api-search": { "limit_per_minute": 10, "limit_per_hour": 100, "remaining_minute": 10, "remaining_hour": 100, "reset_after_seconds": 60 }
+  }
+}
+```
+
+- `rate_limits.open-api` 覆盖除 `/search` 外的所有 GET/POST/PATCH/DELETE 数据请求；`open-api-search` 单独覆盖 `GET /search`。
+- 每个数据响应也带 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset` 响应头（按分钟窗口），不必每次都专门调 `/usage` 才能自适应限速——`/usage` 主要用于一次性自查或诊断 429。
 
 ---
 
@@ -128,6 +221,7 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 | `end_date` | datetime | null | 结束日期 |
 | `include_trend` | bool | false | 是否计算趋势 |
 | `include_reference` | bool | null | 是否带 reference_info；null=跟随 include_trend（兼容老 client）；显式 false 强制省略 |
+| `report_client_id` | UUID | null | 只返回某份体检报告解析出的指标（client_id 来自 `/reports` 或 `/search` 的 reports 命中） |
 | `limit` | int | 50 | 返回条数（1-200） |
 
 ### 常见 marker_id（**不完整列表，权威以 `/markers/catalog` 为准**）
@@ -351,7 +445,7 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 
 ## GET /reports
 
-查询体检报告摘要。
+查询体检报告摘要。支持按类型/大类/部位/关键词过滤。
 
 **参数：**
 
@@ -359,7 +453,12 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 |------|------|--------|------|
 | `start_date` | datetime | null | 起始日期 |
 | `end_date` | datetime | null | 结束日期 |
+| `report_type` | string | null | 按报告类型过滤（部分匹配），如 `CT`、`胃镜`、`血常规`、`病理` |
+| `report_category` | string | null | 按大类过滤（部分匹配）：化验检查 / 影像检查 / 内窥镜检查 / 功能检查 / 专科检查 / 医疗文书 / 其他 |
+| `body_part` | string | null | 按检查部位过滤（部分匹配），如 `甲状腺`、`胸部` |
+| `q` | string | null | 关键词，在原文/所见/结论/备注/机构/部位中模糊匹配 |
 | `limit` | int | 10 | 返回条数（1-50） |
+| `cursor` | string | null | 分页游标（传上一页 `next_cursor`） |
 
 **响应结构：**
 
@@ -367,17 +466,61 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 {
   "reports": [
     {
+      "client_id": "a1b2c3d4-...",
       "report_date": "2025-03-15",
-      "report_type": "blood_test",
+      "report_type": "CT",
+      "report_category": "影像检查",
+      "body_part": "胸部",
       "institution": "北京协和医院",
       "patient_name": "张三",
-      "parsed_markers_count": 25,
+      "summary": "胸部CT平扫未见明显异常",
+      "findings": "双肺未见异常密度影……",
+      "is_abnormal": false,
+      "parsed_markers_count": 0,
       "notes": null
     }
   ],
-  "total_count": 3
+  "total_count": 3,
+  "next_cursor": null
 }
 ```
+
+> 列表只回摘要，**不含报告原文**。要读原文/原件用下面的详情端点（`client_id` 即钥匙）。
+
+---
+
+## GET /reports/{client_id}
+
+单份体检报告完整详情：结构化字段 + `raw_text` 报告原文（OCR 全文，纯文本即读）+ 原件（图片/PDF）OSS 预签名下载链接（约 1 小时有效）。`client_id` 来自 `/reports` 列表。报告不存在返回 404。
+
+对 Agent 而言 `raw_text` 是最直接可用的「报告源内容」——拿到即读，无需下载二进制再自行 OCR；需要查看影像/排版时再 fetch `image_url`/`pdf_url`/`image_urls`。
+
+**响应结构：**
+
+```json
+{
+  "client_id": "a1b2c3d4-...",
+  "report_date": "2025-03-15",
+  "report_type": "blood_test",
+  "report_category": "生化检验",
+  "body_part": null,
+  "institution": "北京协和医院",
+  "patient_name": "张三",
+  "summary": "血脂偏高",
+  "findings": "LDL 2.6",
+  "is_abnormal": true,
+  "parsed_markers_count": 25,
+  "notes": null,
+  "raw_text": "检验报告原文：低密度脂蛋白 2.6 mmol/L，总胆固醇 5.1 mmol/L……",
+  "file_name": "report.pdf",
+  "uploaded_at": "2025-03-15T09:00:00",
+  "image_url": "https://...oss...signed",
+  "pdf_url": "https://...oss...signed",
+  "image_urls": null
+}
+```
+
+（无对应文件的 url 字段为 null；未做 OCR 的报告 `raw_text` 为 null。）
 
 ---
 
@@ -419,7 +562,7 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `q` | string | **必填** | 搜索关键词（≥2 字符） |
-| `types` | string | null | 搜索范围，逗号分隔：markers, meals, diary, reports |
+| `types` | string | null | 搜索范围，逗号分隔：markers, meals, diary, reports, exercise, sleep, weekly_summaries（不传搜全部） |
 | `limit` | int | 10 | 返回条数（1-50） |
 
 **响应结构：**
@@ -429,11 +572,570 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
   "results": {
     "markers": [...],
     "meals": [...],
-    "diary": [...]
+    "diary": [...],
+    "reports": [
+      {
+        "client_id": "a1b2c3d4-...",
+        "report_date": "2025-03-15",
+        "report_type": "彩超",
+        "report_category": "影像检查",
+        "institution": "北京协和医院",
+        "content_snippet": "...甲状腺结节 TI-RADS 3类，建议随访..."
+      }
+    ]
   },
   "total_hits": 15
 }
 ```
+
+> reports 命中在原文（raw_text）/所见（findings）/结论（summary）/备注/机构/部位中匹配，并直接返回 `client_id` —— 可立刻 pivot 到 `GET /reports/{client_id}`（读原文）、`GET /reports/{client_id}/download-urls`（取原件）、`GET /markers?report_client_id=`（看该报告的指标）。
+
+---
+
+## GET /panels/catalog
+
+化验面板（多结果测试，如 OGTT 口服葡萄糖耐量试验）模板目录。处理面板类数据前先调本接口拿权威 `panel_id` 与成员时间点。
+
+**参数：** `category`（可选，同 `/markers` 的别名，如 `glucose`）
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/panels/catalog?category=glucose"
+```
+
+**响应结构：**
+
+```json
+{
+  "panels": [
+    {
+      "id": "ogtt_glucose",
+      "name": "口服葡萄糖耐量试验",
+      "short_name": "OGTT",
+      "category_id": "glucose",
+      "chart_type": "timeseries",
+      "x_axis": "time_offset_min",
+      "members": [
+        {"marker_id": "ogtt_glucose_0min", "time_offset_min": 0, "sort_order": 0},
+        {"marker_id": "ogtt_glucose_60min", "time_offset_min": 60, "sort_order": 1},
+        {"marker_id": "ogtt_glucose_120min", "time_offset_min": 120, "sort_order": 2}
+      ]
+    }
+  ],
+  "total_count": 1
+}
+```
+
+---
+
+## GET /panels
+
+用户的面板实例（成组）：把同一次 OGTT 的多个时间点值聚合成一条曲线。
+
+**参数：**
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `panel_id` | string | null | 只看某个面板，如 `ogtt_glucose`；不传返回全部 |
+| `start_date` / `end_date` | datetime | null | 时间窗 |
+| `limit` | int | 20 | 返回实例数（1-100） |
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/panels?panel_id=ogtt_glucose"
+```
+
+**响应结构：**
+
+```json
+{
+  "instances": [
+    {
+      "panel_id": "ogtt_glucose",
+      "panel_name": "口服葡萄糖耐量试验",
+      "short_name": "OGTT",
+      "chart_type": "timeseries",
+      "recorded_at": "2026-05-01T08:00:00+00:00",
+      "source": "report",
+      "points": [
+        {"time_offset_min": 0, "marker_id": "ogtt_glucose_0min", "marker_name": "OGTT空腹", "value": 5.1, "unit": "mmol/L", "status": "normal"},
+        {"time_offset_min": 60, "marker_id": "ogtt_glucose_60min", "marker_name": "OGTT 1h", "value": 11.2, "unit": "mmol/L", "status": "high"},
+        {"time_offset_min": 120, "marker_id": "ogtt_glucose_120min", "marker_name": "OGTT 2h", "value": 9.5, "unit": "mmol/L", "status": "high"}
+      ]
+    }
+  ],
+  "total_count": 1
+}
+```
+
+> `points` 已按 `time_offset_min` 升序，可直接画糖耐量曲线。单个时间点也可用 `GET /markers?marker_id=ogtt_glucose_120min` 查询——`/markers` 记录现已带 `panel_id` / `time_offset_min` / `panel_record_client_id` 字段。
+
+---
+
+## GET /glucose
+
+动态血糖（CGM）读数。缺省时间窗为**近 14 天**。血糖值单位 mmol/L。
+
+**参数：**
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `granularity` | string | `daily` | `daily`=按本地日聚合（推荐）；`raw`=原始读数 |
+| `start_date` / `end_date` | datetime | 近 14 天 | 时间窗 |
+| `limit` | int | 500 | **raw 模式**返回上限（1-2000） |
+
+```bash
+# 每日聚合（轻量，推荐先用）
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/glucose?granularity=daily"
+
+# 原始读数（CGM 约 288 条/天，量大，务必带窗口 + limit）
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/glucose?granularity=raw&start_date=2026-06-01&end_date=2026-06-03&limit=300"
+```
+
+**响应结构（daily）：**
+
+```json
+{
+  "granularity": "daily",
+  "window": {"start": "2026-06-01T00:00:00+00:00", "end": "2026-06-14T00:00:00+00:00"},
+  "total_count": 1632,
+  "readings": [],
+  "daily": [
+    {"date": "2026-06-13", "mean": 5.8, "cv": 9.8, "gmi": 5.79, "tir": 96.0, "time_below": 0.0, "time_above": 4.0, "count": 118, "fasting": 5.1}
+  ]
+}
+```
+
+`raw` 模式则 `readings` 为 `[{recorded_at, value, meal_time, source, source_product_type}]`，`daily` 为空。
+
+---
+
+## GET /glucose/insight
+
+餐后血糖洞察（CGM × 饮食/运动，结构化数字，无需自己算）。缺省近 14 天。
+
+**参数：** `start_date` / `end_date`；`include_narrative`（默认 `false`，true 时追加中文叙事 `{headline, patterns, suggestion}`，会调 LLM）。
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/glucose/insight"
+```
+
+**响应结构：**
+
+```json
+{
+  "has_enough_data": true,
+  "ok_meal_count": 12,
+  "total_meal_count": 15,
+  "metrics": {"mean": 5.8, "cv": 9.8, "gmi": 5.79, "tir": 96.0, "time_above": 4.0, "count": 1632},
+  "spike_foods": [{"name": "白米饭", "avg_delta": 2.6, "n": 4}],
+  "walk_effect": {"with_walk_peak": 7.1, "without_walk_peak": 8.4},
+  "lifestyle": {"sleep_vs_glucose": {...}, "macro_effect": {...}, "marker_context": {...}},
+  "meal_responses": [{"recorded_at": "...", "dish_names": ["..."], "baseline_mmol": 5.2, "peak_mmol": 8.1, "delta_mmol": 2.9, "time_to_peak_min": 45, "auc_2h": 120.0}],
+  "window": {"start": "...", "end": "..."},
+  "narrative": null
+}
+```
+
+数据不足时 `has_enough_data=false`（有效带 CGM 的餐次太少）。
+
+---
+
+## GET /insights
+
+用户的个人洞察库（自进化、可证伪的个性化结论）+ 了解度。默认只回已确证 / 已减弱的可见洞察。
+
+**参数：**
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `domain` | string | null | `glucose` / `marker` / `sleep` / `exercise` / `diet` / `cross_domain` |
+| `status` | string | `confirmed,weakened` | 逗号分隔的状态过滤 |
+| `limit` | int | 20 | 1-100 |
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/insights?domain=glucose"
+```
+
+**响应结构：**
+
+```json
+{
+  "insights": [
+    {
+      "id": "...",
+      "domain": "glucose",
+      "insight_type": "food_spike",
+      "statement_text": "白米饭让你血糖明显升高",
+      "direction": "up",
+      "magnitude": "large",
+      "effect_size": {"delta": 2.6, "unit": "mmol/L", "n": 4},
+      "status": "confirmed",
+      "confidence": 0.82,
+      "evidence_grade": "B",
+      "observation_count": 8,
+      "first_seen_at": "...",
+      "last_validated_at": "..."
+    }
+  ],
+  "understanding": {"understanding_level": 0.45, "active_insight_count": 6, "total_observations": 120},
+  "total_count": 1
+}
+```
+
+> ⚠️ 洞察由后端洞察生成器产出。**新账号或生成器尚未运行时 `insights` 可能为空数组——为空不代表出错。**
+
+---
+
+## GET /phenoage
+
+PhenoAge 生物年龄（Levine et al. 2018）。基于最新 9 项血液指标 + 实际年龄推导。无参数。
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/phenoage"
+```
+
+**响应结构（数据充足）：**
+
+```json
+{
+  "has_enough_data": true,
+  "reason": null,
+  "chronological_age": 40,
+  "phenoage_years": 33.1,
+  "age_accel": -6.9,
+  "inputs_used": [
+    {"key": "albumin", "name": "白蛋白", "short_name": "ALB", "marker_id": "albumin", "value": 45.0, "unit": "g/L", "recorded_at": "..."}
+  ],
+  "missing_markers": []
+}
+```
+
+**数据不足时：** `has_enough_data=false`，`reason` ∈ `no_age`（缺生日）/ `missing_biomarkers`（缺指标，看 `missing_markers`）/ `math_error`。所需 9 项：白蛋白、肌酐、空腹血糖、超敏CRP、淋巴细胞%、MCV、RDW-CV、碱性磷酸酶、白细胞。`age_accel` 负值表示生物学上比实际年龄年轻。
+
+---
+
+## GET /goals
+
+用户**全量**健康目标（含已完成/放弃、90 天计划、里程碑、风险评估）。不同于 `/health-profile` 只回 active 目标。
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `include_inactive` | true | 是否含已完成/已放弃目标 |
+| `limit` | 50 | 最大 100 |
+
+返回 `{goals: [{client_id, theme_id, theme_name, primary_marker_id, target_value, is_active, phase, current_milestone_index, latest_milestone_summary, risk_assessment, recommended_behaviors, milestones, ...}], total_count}`。
+
+---
+
+## GET /meal-responses
+
+逐餐血糖反应明细（`/glucose/insight` 聚合背后的原始证据）。
+
+| 参数 | 说明 |
+|------|------|
+| `status` | 过滤 pending/analyzed（逗号分隔） |
+| `primary_dish` | 按主菜名精确过滤 |
+| `start_date` / `end_date` | 用餐时间窗 |
+| `limit` | 默认 50，最大 200 |
+
+返回 `{meal_responses: [{meal_client_id, meal_recorded_at, primary_dish, dish_names, carbs_g, portion_bucket, key_ingredients, baseline_mmol, peak_mmol, delta_mmol, time_to_peak_min, auc_2h, exercise_after, quality, predicted_delta_mmol, status, ...}], total_count}`。
+
+---
+
+## GET /diet/profile
+
+**饮食模式画像**：跨时间窗把每餐打标（受控词表，确定性聚合，非 LLM 现算）汇总成加工度/碳水/蛋白脂肪/食物组/进食行为的整体特征 + 趋势。与 `GET /diet` 互补——`/diet` 看单餐明细，这个看模式。
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `days` | 30 | 回看天数，范围 7–365 |
+
+```bash
+curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  "https://longevia.cn/api/v1/open/diet/profile?days=30"
+```
+
+**响应结构（数据充足，`meal_count>=5`）：**
+
+```json
+{
+  "has_enough_data": true,
+  "meal_count": 63,
+  "window_days": 30,
+  "processing": {
+    "pct_ultra_processed": 18.5,
+    "pct_unprocessed": 42.1,
+    "distribution": { "unprocessed": 27, "culinary": 15, "processed": 9, "ultra_processed": 12 }
+  },
+  "carb": {
+    "pct_refined": 31.7,
+    "gi_distribution": { "low": 20, "medium": 30, "high": 13 },
+    "density_distribution": { "low": 18, "moderate": 25, "high": 20 },
+    "added_sugar_distribution": { "none": 40, "low": 15, "moderate": 6, "high": 2 }
+  },
+  "protein_fat": {
+    "pct_plant_forward": 22.2,
+    "protein_source_distribution": { "plant": 14, "animal_lean": 25, "animal_red": 10, "mixed": 14 },
+    "fat_quality_distribution": { "mostly_unsaturated": 30, "mixed": 25, "mostly_saturated": 8 }
+  },
+  "food_groups": {
+    "coverage": { "vegetable": 78.5, "grain": 92.1, "red_meat": 15.9, "processed_meat": 6.3, "beverage_sugary": 4.8 },
+    "veg_fruit_servings_per_day": 2.3,
+    "red_meat_meal_rate": 15.9,
+    "processed_meat_meal_rate": 6.3,
+    "sugary_beverage_meal_rate": 4.8
+  },
+  "behavior": {
+    "takeout_rate": 34.9,
+    "home_cooked_rate": 55.6,
+    "late_night_rate": 7.9,
+    "snack_rate": 11.1,
+    "meal_source_distribution": { "home_cooked": 35, "takeout": 22, "restaurant": 6 }
+  },
+  "trend": { "ultra_processed": -4.2, "refined_carb": 2.1, "plant_forward": 5.0, "takeout": -8.3 }
+}
+```
+
+- `trend`（近半窗 vs 前半窗百分点变化；正值=占比上升）需近半窗与前半窗**各至少 2 餐**才计算，否则为 `null`。
+- 打标沉淀不足（`meal_count<5`）时 `has_enough_data=false`，其余字段仍按已有样本返回（可能为空对象）。
+- 各 `*_distribution` / `coverage` 是计数或百分比字典，看具体字段名（`_distribution` 是计数，`pct_*`/`coverage`/`*_rate` 是百分比 0–100）。
+
+---
+
+## GET /composite-score
+
+确定性融合健康大分（临床指标 + 生活方式）。无参数。返回引擎完整结构（`overall_score`、`components[]`，每个分项含 `score` / `available`）。数据不足时对应分项 `available=false`。服务端无 behaviors（吸烟/VO2max 仅端上），相关分项可能缺失。
+
+---
+
+## GET /followed-markers
+
+用户在追踪页星标关注的指标集合。无参数。返回 `{marker_ids: ["crp","ldl",...], updated_at}`；无记录时 `marker_ids` 为空。
+
+---
+
+## GET /reports/{client_id}/download-urls
+
+某份体检报告原件（图片/PDF）的 OSS 预签名下载链接，有效期约 1 小时。`client_id` 来自 `/reports` 列表。
+
+返回 `{client_id, image_url, pdf_url, image_urls}`（无对应文件的字段为 null）。报告不存在返回 404。
+
+---
+
+## 写接口通用说明
+
+Open API 共 8 个写接口：`POST /diary`、`/markers`、`/diet`、`/activity`、`/goals`、`PATCH /goals/{client_id}`、`DELETE /goals/{client_id}`、`POST /reports`。三条铁律：
+
+1. **读写 Key** — 写接口需要带 `write` scope 的 Key（创建 Key 时选「读写」）。只读 Key 调用返回 `403`，`detail` 为 `{"code":"scope_required","message":"..."}`。
+2. **先草稿后确认** — 调用前必须已在对话里展示将写入的内容草稿，并得到用户明确确认。Claude 不主动写入。
+3. **幂等** — 都接受可选 `client_id`（UUID）；同 `client_id` 重复写是 UPSERT。
+
+---
+
+## POST /diary
+
+把一条健康日记写入用户的活更久账户。
+
+调用前应已经在对话里把内容草稿展示给用户、且用户明确确认要保存。content 字段**必须**以 `🤖 与 Claude 健康讨论 · {YYYY-MM-DD}` 开头，作为日记来源标记（数据库不存独立的 source 字段，靠正文前缀区分人工日记和 AI 总结）。
+
+**请求体（JSON）：**
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `content` | string | ✅ | 日记正文，1–20000 字，建议含 markdown 与 source 前缀 |
+| `created_at` | string (ISO 8601) | | 记录时间；缺省 = 服务器当前 UTC 时间 |
+| `client_id` | string (UUID) | | 幂等键；缺省自动生成。同 `client_id` 重复 POST 会 UPSERT 已有日记 |
+| `photos_data_base64` | string[] | | 最多 9 张，单张原始大小 ≤10 MB |
+
+**请求示例：**
+
+```bash
+curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/diary" \
+  -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "content": "🤖 与 Claude 健康讨论 · 2026-05-19\n\n## 讨论主题\n睡眠质量下降\n\n## 关键结论\n- 近两周深睡时长下降 20%\n- 与晚间咖啡因摄入相关\n\n## 行动建议\n- 下午 2 点后停止饮咖啡\n- 调整睡前光照",
+    "created_at": "2026-05-19T22:00:00+08:00"
+  }'
+```
+
+**响应结构（200）：**
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "client_id": "550e8400-e29b-41d4-a716-446655440000",
+  "created_at": "2026-05-19T14:00:00+00:00",
+  "photo_count": 0
+}
+```
+
+**错误：**
+
+| HTTP | 含义 | 处理 |
+|------|------|------|
+| 401 | API Key 无效/过期 | 引导用户在 App 中重新生成 Key |
+| 403 | 会员过期 或 云同步未开启 | 引导用户续费/开启云同步 |
+| 422 | 参数校验失败（content 过长、图片过大或超 9 张） | 按 detail 给出的字面提示反馈用户 |
+
+**注意：**
+
+- 日记写入后会经 iOS App 的下次后台同步拉取展示（通常打开 App 时自动同步）。
+- 同步是单向 push（外部 → App）；如果用户在 App 里删除了该日记，下次再用相同 `client_id` POST 不会复活它 — 这是 App 端 tombstone 机制决定的。
+
+---
+
+## POST /markers
+
+回写指标记录（手动补录）。需要读写 Key。
+
+**请求体：** `{"records": [item, ...]}`，一次最多 50 条。每个 item：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `marker_id` | string | ✅ | 后端权威 id，须在 `/markers/catalog` 中；未知报 422 `unknown_marker_id` |
+| `value` | number | ✅ | 数值 |
+| `recorded_at` | string (ISO 8601) | | 测量时间，缺省 = now |
+| `unit` | string | | 原始单位（如 mmol/L、kg） |
+| `notes` | string | | 备注 |
+| `client_id` | string (UUID) | | 幂等键 |
+
+```bash
+curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/markers" \
+  -H "Authorization: Bearer $LIVELONGER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"records":[{"marker_id":"weight","value":70.5,"unit":"kg","recorded_at":"2026-06-16T08:00:00+08:00"}]}'
+```
+
+**响应（201）：** `{"written": 1, "client_ids": ["..."]}`。
+
+---
+
+## POST /diet
+
+回写一餐饮食记录。需要读写 Key。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `meal_type` | string | ✅ | breakfast / lunch / dinner / snack |
+| `recorded_at` | string (ISO 8601) | | 用餐时间，缺省 = now |
+| `description` | string | | 自然语言描述这一餐 |
+| `foods` | array | | 结构化食物列表（可选） |
+| `nutrition` | object | | 营养估算 `{carbs_g, protein_g, fat_g, fiber_g, calories}` |
+| `notes` | string | | 备注 |
+| `client_id` | string (UUID) | | 幂等键 |
+
+**响应（201）：** `{"id": "...", "client_id": "...", "action_type": "diet", "recorded_at": "..."}`。
+
+---
+
+## POST /activity
+
+回写一条运动 / 睡眠记录。需要读写 Key。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `type` | string | ✅ | exercise 或 sleep |
+| `recorded_at` | string (ISO 8601) | | 发生时间，缺省 = now |
+| `data` | object | | 运动: `{exercise_type, duration_min, intensity}`；睡眠: `{sleep_hours, quality}` |
+| `notes` | string | | 备注 |
+| `client_id` | string (UUID) | | 幂等键 |
+
+**响应（201）：** 同 `/diet` 结构（`action_type` 为 exercise/sleep）。
+
+---
+
+## POST /goals
+
+创建健康目标。需要读写 Key。后端会**先调 AI 生成完整 90 天计划（行为 + 里程碑）再落库**，所以**响应可能较慢（数秒～数十秒）**——耐心等待，勿重试刷出多个目标（用同一 `client_id` 防重）。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `theme_id` | string | ✅ | 健康主题 ID（见 `/health-profile` 或主题库） |
+| `target_marker_id` | string | | 目标指标 |
+| `target_value` | number | | 目标值 |
+| `target_unit` | string | | 目标单位 |
+| `goal_title` | string | | 目标标题 |
+| `check_date` | string (ISO 8601) | | 检查日期，缺省 = 90 天后 |
+| `client_id` | string (UUID) | | 幂等键 |
+
+**响应（201）：** `{"client_id": "...", "theme_id": "...", "theme_name": "...", "has_plan": true, "behavior_count": 4, "milestone_count": 3}`。`has_plan=false` 表示计划未生成出来。
+
+**错误：** 主题不存在 → 404 `theme_not_found`；AI 生成/校验失败 → 502 `plan_generation_failed` / `plan_validation_failed`。
+
+---
+
+## PATCH /goals/{client_id}
+
+编辑已有健康目标。需要读写 Key。PATCH 语义：**只改传了的字段**（exclude_unset）。`client_id` 来自 `GET /goals`。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `target_value` | number | 目标值 |
+| `target_marker_id` | string | 主指标 ID |
+| `check_date` | string (ISO 8601) | 目标检查日期 |
+| `next_check_date` | string (ISO 8601) | 下次复盘日期 |
+| `status` | string | `active`（进行中）或 `abandoned`（放弃，保留记录） |
+| `behaviors` | array | **完整替换**行为列表；改则须与 `milestones` 成套提供，每项含 `category/description/frequency/action_type` |
+| `milestones` | array | **完整替换**里程碑列表；须恰好 3 个，末节点 `marker_check_recommended=true`，每项含 `day_offset/title/target_description` |
+
+> 改目标标题/单位，或想让 AI 重新生成计划 → 用**同一 client_id 重发 `POST /goals`**（UPSERT）。结构编辑不调 AI，直接校验后落库。
+
+**响应（200）：** `{"client_id": "...", "theme_id": "...", "theme_name": "...", "has_plan": true, "behavior_count": 4, "milestone_count": 3, "phase": "active", "updated_fields": ["target_value"]}`。目标不存在 → 404。改后如需看完整目标，再 `GET /goals?view=full`。
+
+---
+
+## DELETE /goals/{client_id}
+
+删除健康目标（软删除 + 标记放弃，App 不再显示但保留记录）。需要读写 Key。**删除前必须与用户确认是哪个目标。**
+
+**响应（200）：** `{"client_id": "...", "deleted": true}`。目标不存在 → 404。
+
+---
+
+## POST /reports
+
+上传/回写一份体检报告。需要读写 Key。**后端无 OCR —— 由 Agent 自己读图提取内容后提交结构化字段**；原件（图片/PDF）可选附带存 OSS，供 App 报告中心查看。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `report_date` | string (ISO 8601) | | 报告日期，缺省 = now |
+| `report_type` | string | | 报告类型（如 CT / 胃镜 / 血常规 / 病理），缺省 general |
+| `report_category` | string | | 大类：化验检查 / 影像检查 / 内窥镜检查 / 功能检查 / 专科检查 / 医疗文书 / 其他 |
+| `body_part` | string | | 检查部位（如 甲状腺、胸部） |
+| `institution` | string | | 出具机构 |
+| `patient_name` | string | | 受检人姓名 |
+| `summary` | string (≤4000) | | 结论/诊断意见 |
+| `findings` | string (≤8000) | | 检查所见/主要发现 |
+| `is_abnormal` | bool | | 是否有异常发现 |
+| `raw_text` | string (≤50000) | | **报告正文完整转录** —— 写入后可被 `/search` 全文搜到 |
+| `notes` | string (≤2000) | | 备注 |
+| `file_name` | string | | 原文件名 |
+| `markers` | array | | 化验类指标列表，用**报告原文指标名**：`{name, value, unit, reference_range, qualitative_result, boundary_type}`；后端自动归一到指标库 |
+| `image_data_base64` | string | | 单张报告图（base64） |
+| `images_data_base64` | array | | 多张报告图（base64，≤9 张） |
+| `pdf_data_base64` | string | | 报告 PDF（base64） |
+| `client_id` | string (UUID) | | 幂等键，重传即更新 |
+
+**响应（201）：**
+
+```json
+{
+  "client_id": "...",
+  "report_date": "2025-03-15T00:00:00",
+  "parsed_markers_count": 23,
+  "unmatched_markers": [{"name": "某罕见指标", "reason": "..."}],
+  "image_count": 2,
+  "has_pdf": false
+}
+```
+
+> MCP 对应工具 `write_report` **不收二进制**（image/pdf base64 仅 REST 支持）；MCP 场景只传结构化字段 + raw_text。
 
 ---
 
@@ -442,14 +1144,19 @@ curl -s -H "Authorization: Bearer $LIVELONGER_API_KEY" "https://longevia.cn/api/
 | HTTP 状态码 | 含义 | 处理建议 |
 |-------------|------|---------|
 | 401 | API Key 无效、过期或缺失 | 到活更久 App「我的 → 个人数据管理 → 接入 AI 助手」创建新 Key |
-| 403 | 会员已过期或未开启云同步 | 到活更久 App 续费会员 / 开启云端同步 |
-| 422 | 参数校验失败 | 检查请求参数格式 |
+| 403 + `code: scope_required` | 当前 Key 只读，无写入权限 | 到 App 创建 Key 时把「权限」选为**读写** |
+| 403（其它） | 会员已过期或未开启云同步 | 到活更久 App 续费会员 / 开启云端同步 |
+| 422 | 参数校验失败（写 markers 时 `code: unknown_marker_id` 表示 marker_id 不在目录） | 检查请求参数；marker_id 先用 `/markers/catalog` 反查 |
+| 429 + `code: rate_limited` | 超出限流（数据类 30/分钟·500/小时，`/search` 10/分钟·100/小时，按 Key 计） | 看 `Retry-After` 响应头（秒）后再重试；可先调 `GET /usage` 查剩余配额 |
 | 500 | 服务器内部错误 | 稍后重试 |
 
+错误响应体 `detail` 可能是字符串，也可能是结构化对象（写接口/scope 错误）：
+
 ```json
-{
-  "detail": "错误描述信息"
-}
+{ "detail": "错误描述信息" }
+```
+```json
+{ "detail": { "code": "scope_required", "message": "该 API Key 为只读，请在 App 中创建一个具备写入权限的 Key" } }
 ```
 
 **没有活更久 App？** 请先下载注册：[App Store](https://apps.apple.com/app/id6740261825)
