@@ -95,7 +95,7 @@ export LIVELONGER_API_KEY="lv_live_xxx"
 
 **推荐流程：**
 
-1. **开场先 `GET /overview`** —— 一次拿到跨域精简快照（基础信息 + 数据统计 + 关注指标汇总 + 生活方式汇总 + 近期血糖日聚 + 目标精简 + 综合分）。**代替开场连发多个请求。**
+1. **开场先 `GET /overview`** —— 一次拿到跨域精简快照（基础信息 + 数据统计 + 关注指标汇总 + **全量异常指标 abnormal_markers**（不限星标，按严重度排）+ 生活方式汇总 + 近期血糖日聚 + 目标精简 + **近期报告钩子 recent_reports**（含 client_id 可直接下钻）+ **洞察库存量 insights_available** + 综合分）。**代替开场连发多个请求**；abnormal_markers / recent_reports / insights_available 就是下钻线索。
 2. 需要某个域的概览 → 该接口 `?view=summary`（如 `/markers?view=summary`、`/lifestyle?view=summary`、`/meal-responses?view=summary` 出食物档案）。
 3. 需要具体行 → 默认 `compact` 即可。
 4. 深挖单项/单指标 → `?view=full` 或按 id 单查（如 `/markers?marker_id=ldl&view=full`、`/goals?view=full` 看里程碑）。
@@ -106,7 +106,7 @@ export LIVELONGER_API_KEY="lv_live_xxx"
 
 | 接口 | 用途 | 何时调用 |
 |------|------|---------|
-| `GET /overview` | **跨域精简快照**（一口拿：基础+统计+指标汇总+生活方式汇总+血糖日聚+目标精简+综合分） | **对话开场首选** |
+| `GET /overview` | **跨域精简快照**（一口拿：基础+统计+指标汇总+**全量异常指标**+生活方式汇总+血糖日聚+目标精简+**近期报告钩子**+**洞察库存量**+综合分） | **对话开场首选** |
 | `GET /usage` | 当前 Key 状态/过期、会员信息、数据/搜索两类限流配额与当前窗口剩余（不消耗配额） | 自查配额、遇到 429 想知道还要等多久时 |
 | `GET /health-profile` | 用户健康画像（基础信息 + 目标 + 最新指标 + 数据统计） | 需要画像细节时（overview 已含其精简版） |
 | `GET /markers/catalog` | 全部 marker_id + 中文名 + 别名 + 分类目录 | 不确定 marker_id 时、首次对话时 |
@@ -115,17 +115,17 @@ export LIVELONGER_API_KEY="lv_live_xxx"
 | `GET /lifestyle` | 运动 / 睡眠 / 健康日记（`view`：summary 聚合 / compact 行 / full 全字段） | 生活方式分析时 |
 | `GET /reports` | 体检报告摘要和 AI 解读（列表，不含原文；支持类型/大类/部位/关键词过滤） | 体检解读时 |
 | `GET /reports/{client_id}` | 单份报告详情：结构化字段 + `raw_text` 报告原文 + 原件下载链接 | 需要读报告原文/完整内容时（client_id 来自 `/reports`） |
-| `GET /weekly-summaries` | AI 每周健康总结 | 回顾近期健康趋势时 |
+| `GET /weekly-summaries` | AI 每周健康总结（现成的跨域观察：指标×饮食×运动×睡眠） | **任何健康问题分析的常备证据源**（开场拉 limit=2）；回顾近期趋势时 |
 | `GET /panels/catalog` | 化验面板模板目录（OGTT 等多结果测试）+ 成员时间点 | 处理 OGTT / 化验面板前先拿权威 panel_id |
 | `GET /panels` | 用户的面板实例（一次 OGTT 的多时间点值成组为曲线） | 分析 OGTT 糖耐量曲线时 |
 | `GET /glucose` | 动态血糖 CGM 读数（daily 聚合 TIR/CV/GMI 或 raw 原始） | 分析连续血糖、血糖波动时 |
 | `GET /glucose/insight` | 餐后血糖洞察（尖峰食物 / 餐后步行 / 生活方式×血糖） | 分析「吃什么升糖」「怎么压平血糖」时 |
-| `GET /insights` | 个人洞察库（自进化、可证伪的个性化结论）+ 了解度 | 想知道「活更久发现了我哪些规律」时 |
-| `GET /phenoage` | PhenoAge 生物年龄（Levine 2018）+ 年龄加速 | 用户问生物学年龄 / 衰老速度时 |
+| `GET /insights` | 个人洞察库（自进化、可证伪的个性化结论）+ 了解度 | **任何健康问题分析的常备证据源**——已确证规律可能直接命中答案；也答「活更久发现了我哪些规律」 |
+| `GET /phenoage` | PhenoAge 生物年龄（Levine 2018）+ 年龄加速 | 用户问生物学年龄 / 衰老速度时；整体健康评估的常备证据（inputs_used 偏离最大项=改善抓手） |
 | `GET /goals` | 健康目标（`view`：compact 精简+计数（默认） / full 含 90 天计划/里程碑/风险评估） | 复盘目标进展、对照里程碑时 |
 | `GET /meal-responses` | 每餐血糖反应（`view`：summary 按食物聚合档案 / compact 逐餐精简 / full 逐餐全字段） | 深挖「某餐/某食物为什么升糖」时 |
-| `GET /diet/profile` | 饮食模式画像（加工度/碳水质量/蛋白脂肪/食物组平衡/进食行为 + 趋势，确定性聚合） | 用户问「我的饮食习惯整体怎么样」、想要跨时间模式而非单餐明细时 |
-| `GET /composite-score` | 综合健康大分（临床指标 + 生活方式融合评分） | 用户问「我整体健康分多少」时 |
+| `GET /diet/profile` | 饮食模式画像（加工度/碳水质量/蛋白脂肪/食物组平衡/进食行为 + 趋势，确定性聚合） | 分析涉及饮食因素的问题（血糖/血脂/体重/炎症/疲劳）时的常备证据；用户问「我的饮食习惯整体怎么样」时 |
+| `GET /composite-score` | 综合健康大分（临床指标 + 生活方式融合评分） | 用户问「我整体健康分多少」时；整体评估时看 components 哪个维度拖分 |
 | `GET /followed-markers` | 用户在追踪页星标关注的指标集合 | 想知道用户最在意哪些指标时 |
 | `GET /reports/{client_id}/download-urls` | 体检报告原件（图片/PDF）临时下载链接 | 需要看报告原件时（client_id 来自 `/reports`） |
 | `GET /search?q=关键词` | 跨类型搜索（至少 2 字符）；reports 命中带 `client_id`+片段，可直接下钻详情 | 关键词查找特定数据时 |
@@ -356,6 +356,56 @@ JSON
 4. **关联分析** — 主动寻找指标间的关联（如饮食与炎症指标的关系）
 5. **可执行建议** — 每个分析结论都应附带具体的行动建议
 6. **主动跟进** — 记住用户的健康目标，在相关对话中主动关联
+7. **证据覆盖声明** — 分析健康问题时，在结论末尾说明本次查过哪些数据域、哪些域没有数据；「系统性」是强制输出结构，不是可选美德
+
+## 健康问题系统性评估（核心工作流）
+
+用户提出开放式健康问题（「我最近总是疲劳」「睡不好」「体重一直在涨」）时，**不要只查一两个指标就下结论**。按五步走，像鉴别诊断一样系统评估：
+
+### 第 1 步：站桩上下文（任何健康问题分析必拉，三件套）
+
+```bash
+GET /overview                    # 全局快照：异常指标(abnormal_markers,不限星标)+近期报告钩子+洞察库存量
+GET /insights                    # 个人洞察库：后端已确证的个性化规律，可能直接命中答案
+GET /weekly-summaries?limit=2    # 近期 AI 周报：现成的跨域观察（指标×饮食×运动×睡眠）
+```
+
+三者构成分析底座——`insights` 里可能已经有「白米饭让你血糖明显升高」这类现成结论；周报里可能已经写了「本周睡眠时长下降 20%」。**先看别人算好的，再自己挖。**（旧版后端的 overview 可能没有 abnormal_markers / recent_reports / insights_available 三个字段，缺失时照常按域下钻即可。）
+
+### 第 2 步：列鉴别假设清单
+
+把主诉展开为三类假设，每类至少想一条：
+- **生理/病理**：哪些指标异常可以解释这个主诉？
+- **生活方式**：睡眠/运动/饮食/血糖波动哪个环节可以解释？
+- **数据待补**：哪些关键证据用户还没记录？
+
+### 第 3 步：按「主诉 → 数据域」映射表跨域取证
+
+| 主诉 | 指标（一次批量查） | 生活方式 | 其它证据 |
+|------|------------------|---------|---------|
+| 疲劳/没精神 | `tsh,ft3,ft4,hgb,ferritin,vitamin_d,vitamin_b12,fasting_glucose,hba1c` | sleep（时长/质量）、exercise（负荷骤变） | `/glucose` CV（波动大→餐后困倦）、diary 情绪、近期 reports |
+| 睡不好 | `tsh,ft3,ft4` | sleep 全量 + exercise 时段 + diary | `/diet`（晚餐时间）、`/search?q=咖啡`、`/glucose?granularity=raw` 夜间段 |
+| 血糖高/波动 | `fasting_glucose,hba1c,fasting_insulin` + OGTT 面板 | exercise、sleep | `/glucose/insight`、`/meal-responses`、`/diet/profile` 碳水质量 |
+| 体重变化 | `tsh,ft3,ft4,fasting_glucose,fasting_insulin,cortisol` | exercise、sleep | `/diet?include_stats=true` + `/diet/profile` 趋势、`/composite-score` |
+| 情绪差/压力大 | `tsh,vitamin_d,cortisol` | diary 全文、sleep、exercise | `/weekly-summaries`、`/insights?domain=cross_domain` |
+| 心悸/头晕 | `hgb,tsh,ft3,ft4,sodium,potassium,fasting_glucose` | exercise 心率、sleep | 近期 reports（`/search?q=心电`、`/search?q=心脏彩超`） |
+| 消化不适 | `hgb,ferritin`（隐性失血线索） | diary、diet 规律性 | reports（`/search?q=胃镜`、`/search?q=肠镜`）、`/diet/profile` 加工度 |
+| 皮肤/脱发 | `ferritin,tsh,ft3,ft4,vitamin_d,testosterone` | sleep、diary 压力线索 | `/diet/profile` 蛋白质摄入 |
+
+指标列直接套批量检索式：`GET /markers?marker_ids=tsh,hgb,ferritin,vitamin_d&include_trend=true&include_reference=false`。表中 id 已按后端权威目录核对；表外指标先 `GET /markers/catalog` 反查再用。
+
+### 第 4 步：逐假设取证，标注证据状态
+
+每个假设标注：**支持 / 不支持 / 缺数据**。缺数据不臆测——明确告诉用户补什么（补录指标 `POST /markers`、上传体检报告、开启 Apple 健康同步），并说明补齐后能排除/确认什么。
+
+### 第 5 步：结构化输出
+
+1. **可能性排序**（按证据强度，最可能的在前）
+2. 每条可能性附**数据支撑**（指标值+日期，如「hs-CRP 2.1 mg/L，2026-05-15」）
+3. **无法排除项**（数据不足以判断的）
+4. **缺失数据补录建议**
+5. **就医红线**（任何 elevated / high 指标按免责声明模板提示就医）
+6. **证据覆盖声明**：本次查了哪些域、哪些域无数据
 
 ## 场景指引
 
@@ -381,11 +431,11 @@ JSON
 2. 分析：每日热量、抗炎食物占比（目标 >50%）、营养素均衡、餐次分布
 3. 结合健康目标给出具体食物替换建议
 
-### 场景 4：深度健康分析（跨维度）
+### 场景 4：深度健康分析（跨维度）/ 开放式健康主诉
 
-1. 获取全面数据：health-profile + markers + diet + lifestyle
-2. 关联分析：饮食变化与指标变化的时间线、运动与睡眠的关系、炎症指标与饮食抗炎评分的相关性
-3. 输出：关键发现 → 数据支撑 → 行动建议 → 风险信号
+**按上方《健康问题系统性评估（核心工作流）》五步走**：站桩三件套（overview + insights + weekly-summaries）→ 列鉴别假设 → 按主诉映射表跨域取证 → 标注证据状态 → 结构化输出（含证据覆盖声明）。
+
+补充关联分析视角：饮食变化与指标变化的时间线、运动与睡眠的关系、炎症指标与饮食抗炎评分的相关性。
 
 ### 场景 5：体检报告解读
 

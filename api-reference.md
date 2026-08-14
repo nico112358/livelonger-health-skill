@@ -55,6 +55,10 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
       "status": "borderline", "count": 5, "min": 2.9, "max": 3.6, "avg": 3.2,
       "trend": { "direction": "improving", "change_percent": -8.5, "data_points": 5 } }
   ],
+  "abnormal_markers": [
+    { "marker_id": "hs_crp", "name": "超敏C反应蛋白", "value": 7.2, "unit": "mg/L",
+      "status": "high", "recorded_at": "2026-06-10T..." }
+  ],
   "lifestyle_summary": {
     "exercise": { "count": 12, "total_duration_minutes": 430, "total_calories": 3100, "by_activity": {"散步": {"count": 8, "minutes": 240}} },
     "sleep": { "count": 20, "avg_duration_hours": 7.1, "avg_sleep_score": 82 },
@@ -62,12 +66,22 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   },
   "glucose": { "granularity": "daily", "days": [ { "date": "2026-06-15", "mean": 5.6, "tir": 92, "cv": 24, "gmi": 5.4 } ] },
   "goals": [ { "client_id": "...", "theme_name": "...", "phase": "active", "behavior_count": 4, "milestone_count": 3 } ],
+  "recent_reports": [
+    { "client_id": "...", "report_date": "2026-06-10T...", "report_type": "血常规",
+      "report_category": "化验检查", "body_part": null, "is_abnormal": true, "parsed_markers_count": 18 }
+  ],
+  "insights_available": { "total": 5, "by_domain": { "glucose": 3, "sleep": 2 } },
   "composite_score": { "overall": 78, "level": "良好", "data_completeness": 0.7, "components": [ {"key": "cardiovascular", "name": "心血管", "score": 72, "available": true} ] },
   "generated_at": "2026-06-17T..."
 }
 ```
 
 `markers_summary` 仅汇总用户**关注指标**（无关注则为空，此时用 `GET /markers?view=summary` 自行汇总）。无 CGM 时 `glucose` 可能为空。
+
+三块「盲区提示」字段（旧版后端可能缺失，缺失时照常按域下钻）：
+- `abnormal_markers` — **全量**指标中最新值异常（low/borderline/elevated/high）者，**不限星标**，按严重度降序，最多 15 条；下钻 `GET /markers?marker_id=…&include_trend=true`
+- `recent_reports` — 最近 5 份报告的下钻钩子；`client_id` 直接喂 `GET /reports/{client_id}`（原文）或 `GET /markers?report_client_id=`（该报告解析出的指标）
+- `insights_available` — 洞察库存量计数（confirmed/weakened），>0 时记得 `GET /insights` 读已确证的个性化规律
 
 ---
 
