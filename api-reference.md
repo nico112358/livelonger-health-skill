@@ -6,18 +6,21 @@
 https://longevia.cn/api/v1/open
 ```
 
-## Authentication
+## Authentication and request handling
 
-All requests require a Bearer token in the Authorization header. Always append `-w '\n%{http_code}'` so the agent can read the HTTP status from the last line — with `-s` alone, a 401/403 only returns an error JSON body and is indistinguishable from a normal empty result:
+本文件是连接模式的字段参考，不是无 Key 报告分析的前置条件。执行规则以 [SKILL.md](SKILL.md) 为准。
+
+仅在用户授权查询/保存活更久时，使用本地 `LIVELONGER_API_KEY`。凭据只发送到 `https://longevia.cn`，不打印、不贴入聊天，不随原件 URL 转发到其他域名。
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
-  "https://longevia.cn/api/v1/open/<endpoint>"
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' \
+  -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  'https://longevia.cn/api/v1/open/markers?marker_id=body_weight&limit=1&view=compact'
 ```
 
-最后一行为 HTTP 状态码：`200` = 正常数据；`401`/`403`/`429` 按本文末《错误响应》表处理，不要把错误 body 当数据解读。
+`-i` 输出响应头，便于读取 `Retry-After`；最后一行为状态码。检查进程退出状态、HTTP 状态和 JSON，网络失败或非 JSON 不能当空数据。GET 通常 200；日记写入 200，其余 POST 通常 201，目标 PATCH/DELETE 200，均需核对业务字段。写入按下文规则使用 180 秒超时，不自动重试。
 
-**限流：** 每个响应都带 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset` 头（按分钟窗口）。数据类接口（除 `/search` 外全部）30/分钟·500/小时；`/search` 单独限流 10/分钟·100/小时；均按 Key 计。超限返回 `429 {code:"rate_limited"}` + `Retry-After` 头（秒）。想一次性查配额/过期状态用 `GET /usage`（不消耗配额）。
+限流：数据类 30/分钟、500/小时；搜索类 10/分钟、100/小时（按 Key）。以实际返回头为准。429 按 `Retry-After` 等待，只读最多重试一次；需要时用 `/usage` 自查，禁止循环轮询。`/usage` 不消耗数据查询配额。
 
 ---
 
@@ -31,7 +34,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 | `compact`（默认） | 精简字段的逐条行 |
 | `full` | 全字段明细 |
 
-**先 `GET /overview` 开场 → 需要某域用 `?view=summary` → 要行用默认 compact → 深挖单项 `?view=full`。**
+**具体问题直接查询相关端点。综合健康概览才先 `GET /overview`；需要某域汇总用 `view=summary`，具体行用 compact，深挖单项用 full。**
 
 向后兼容：`/markers` 传 `include_trend`/`include_reference`、`/diet` 传 `include_nutrition=true`/`include_stats=true` 而未显式指定 `view` 时，按 `full` 处理。`/glucose` 沿用 `granularity=daily|raw`（`daily≈summary`、`raw≈full`）。非法 `view` 返回 422 `{code:"invalid_view"}`。
 
@@ -39,7 +42,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 
 ## GET /overview
 
-跨域**精简**快照，一次拿到全局，供对话开场定位、再按需下钻。
+跨域**精简**快照，一次拿到全局，供综合健康概览定位、再按需下钻。
 
 **参数：** 无
 
@@ -79,9 +82,9 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 `markers_summary` 仅汇总用户**关注指标**（无关注则为空，此时用 `GET /markers?view=summary` 自行汇总）。无 CGM 时 `glucose` 可能为空。
 
 三块「盲区提示」字段（旧版后端可能缺失，缺失时照常按域下钻）：
-- `abnormal_markers` — **全量**指标中最新值异常（low/borderline/elevated/high）者，**不限星标**，按严重度降序，最多 15 条；下钻 `GET /markers?marker_id=…&include_trend=true`
+- `abnormal_markers` — 不限星标的指标中最新值异常（low/borderline/elevated/high）者，**不限星标**，按严重度降序，最多 15 条；下钻 `GET /markers?marker_id=…&include_trend=true`
 - `recent_reports` — 最近 5 份报告的下钻钩子；`client_id` 直接喂 `GET /reports/{client_id}`（原文）或 `GET /markers?report_client_id=`（该报告解析出的指标）
-- `insights_available` — 洞察库存量计数（confirmed/weakened），>0 时记得 `GET /insights` 读已确证的个性化规律
+- `insights_available` — 洞察库存量计数（confirmed/weakened），>0 且与当前问题相关时可查 `GET /insights`，其内容是产品生成的观察，不是医学确证
 
 ---
 
@@ -92,7 +95,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 **参数：** 无
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/usage"
 ```
 
@@ -240,30 +243,28 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 
 ### 常见 marker_id（**不完整列表，权威以 `/markers/catalog` 为准**）
 
-| ID | 中文名 | 真实 category_id |
-|----|--------|------|
-| `hs_crp` / `crp` | 超敏C反应蛋白 / C反应蛋白 | inflammation |
-| `fasting_glucose` | 空腹血糖 | glucose |
-| `hba1c` | 糖化血红蛋白 | glucose |
-| `insulin` | 胰岛素 | glucose |
-| `tc` | 总胆固醇 | cardiovascular |
-| `ldl` | 低密度脂蛋白胆固醇 | cardiovascular |
-| `hdl` | 高密度脂蛋白胆固醇 | cardiovascular |
-| `tg` | 甘油三酯 | cardiovascular |
-| `sdldl` | 小而密低密度脂蛋白 | cardiovascular |
-| `apob` | 载脂蛋白B | cardiovascular |
-| `apoa1` | 载脂蛋白A1 | cardiovascular |
-| `lpa` | 脂蛋白(a) | cardiovascular |
-| `alt` | 谷丙转氨酶 | organ |
-| `ast` | 谷草转氨酶 | organ |
-| `uric_acid` | 尿酸 | organ |
-| `homocysteine` | 同型半胱氨酸 | cardiovascular |
-| `vitamin_d` | 维生素D | basic |
-| `ferritin` | 铁蛋白 | blood |
-| `tsh` | 促甲状腺激素 | hormone |
-| `cortisol` / `testosterone` / `estradiol` | 皮质醇 / 睾酮 / 雌二醇 | hormone |
-| `blood_pressure_systolic` / `blood_pressure_diastolic` / `heart_rate` | 血压 / 心率 | cardiovascular |
-| `weight` / `bmi` / `body_fat` / `waist_circumference` | 体重 / BMI / 体脂 / 腰围 | metabolism |
+| ID | 中文名 |
+|---|---|
+| `hs_crp` / `crp` | 超敏C反应蛋白 / C反应蛋白 |
+| `fasting_glucose` | 空腹血糖 |
+| `hba1c` | 糖化血红蛋白 |
+| `fasting_insulin` | 空腹胰岛素 |
+| `tc` | 总胆固醇 |
+| `ldl` | 低密度脂蛋白胆固醇 |
+| `hdl` | 高密度脂蛋白胆固醇 |
+| `tg` | 甘油三酯 |
+| `sdldl` | 小而密低密度脂蛋白 |
+| `apob` / `apoa1` / `lpa` | 载脂蛋白B / 载脂蛋白A1 / 脂蛋白(a) |
+| `alt` / `ast` | 谷丙转氨酶 / 谷草转氨酶 |
+| `uric_acid` | 尿酸 |
+| `homocysteine` | 同型半胱氨酸 |
+| `vitamin_d` | 维生素D |
+| `ferritin` | 铁蛋白 |
+| `tsh` | 促甲状腺激素 |
+| `cortisol` / `testosterone` / `estradiol` | 皮质醇 / 睾酮 / 雌二醇 |
+| `sbp` / `dbp` | 收缩压 / 舒张压 |
+| `resting_heart_rate` | 静息心率（不是任意时刻心率） |
+| `body_weight` / `bmi` / `body_fat_percentage` / `waist_circumference` | 体重 / BMI / 体脂率 / 腰围 |
 
 > ⚠️ 老文档曾列出 `cholesterol_total` 和 `triglycerides`，**这些不是有效 marker_id**，请使用 `tc` 和 `tg`。
 
@@ -278,7 +279,9 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 | `body_composition` | `metabolism` |
 | `tumor_marker` / `tumor_markers` | `tumor` |
 
-真实 category_id 共 12 个：`basic`, `inflammation`, `glucose`, `cardiovascular`, `metabolism`, `digestive`, `organ`, `blood`, `tumor`, `hormone`, `immune`, `other`。
+常见 category_id 示例（可能随服务端目录更新，实际分类以 `/markers/catalog` 为准）：`basic`, `inflammation`, `glucose`, `cardiovascular`, `metabolism`, `digestive`, `organ`, `blood`, `tumor`, `hormone`, `immune`, `other`。
+
+记录列表按 recorded_at 倒序返回；查询最新一条用 `limit=1&view=compact`。体重权威 ID 是 `body_weight`，不是英文名 weight；新指标或不确定时查询目录。
 
 ### 响应结构（单查 marker_id）
 
@@ -301,7 +304,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "trend": {
     "marker_id": "crp",
     "direction": "improving",
-    "change_percent": -15.5,
+    "change_percent": -42.9,
     "data_points": 5,
     "period_days": 90,
     "first_value": 2.1,
@@ -613,7 +616,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 **参数：** `category`（可选，同 `/markers` 的别名，如 `glucose`）
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/panels/catalog?category=glucose"
 ```
 
@@ -655,7 +658,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 | `limit` | int | 20 | 返回实例数（1-100） |
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/panels?panel_id=ogtt_glucose"
 ```
 
@@ -700,11 +703,11 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 
 ```bash
 # 每日聚合（轻量，推荐先用）
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/glucose?granularity=daily"
 
 # 原始读数（CGM 约 288 条/天，量大，务必带窗口 + limit）
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/glucose?granularity=raw&start_date=2026-06-01&end_date=2026-06-03&limit=300"
 ```
 
@@ -733,7 +736,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 **参数：** `start_date` / `end_date`；`include_narrative`（默认 `false`，true 时追加中文叙事 `{headline, patterns, suggestion}`，会调 LLM）。
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/glucose/insight"
 ```
 
@@ -760,7 +763,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 
 ## GET /insights
 
-用户的个人洞察库（自进化、可证伪的个性化结论）+ 了解度。默认只回已确证 / 已减弱的可见洞察。
+用户的个人洞察库（自进化、可证伪的个性化结论）+ 了解度。默认只回产品标记 confirmed / weakened 的可见洞察；这些状态不代表医学确证或因果成立。
 
 **参数：**
 
@@ -771,7 +774,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 | `limit` | int | 20 | 1-100 |
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/insights?domain=glucose"
 ```
 
@@ -810,7 +813,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 PhenoAge 生物年龄（Levine et al. 2018）。基于最新 9 项血液指标 + 实际年龄推导。无参数。
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/phenoage"
 ```
 
@@ -830,7 +833,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 }
 ```
 
-**数据不足时：** `has_enough_data=false`，`reason` ∈ `no_age`（缺生日）/ `missing_biomarkers`（缺指标，看 `missing_markers`）/ `math_error`。所需 9 项：白蛋白、肌酐、空腹血糖、超敏CRP、淋巴细胞%、MCV、RDW-CV、碱性磷酸酶、白细胞。`age_accel` 负值表示生物学上比实际年龄年轻。
+**数据不足时：** `has_enough_data=false`，`reason` ∈ `no_age`（缺生日）/ `missing_biomarkers`（缺指标，看 `missing_markers`）/ `math_error`。所需 9 项：白蛋白、肌酐、空腹血糖、超敏CRP、淋巴细胞%、MCV、RDW-CV、碱性磷酸酶、白细胞。`age_accel` 负值表示该模型估计的表型年龄低于实际年龄，不等同于真实衰老速度、寿命或个体临床结论。
 
 ---
 
@@ -871,7 +874,7 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 | `days` | 30 | 回看天数，范围 7–365 |
 
 ```bash
-curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+curl -sS -i --connect-timeout 10 --max-time 60 -w '\nHTTP_STATUS:%{http_code}\n' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
   "https://longevia.cn/api/v1/open/diet/profile?days=30"
 ```
 
@@ -947,8 +950,23 @@ curl -s -w '\n%{http_code}' -H "Authorization: Bearer $LIVELONGER_API_KEY" \
 Open API 共 8 个写接口：`POST /diary`、`/markers`、`/diet`、`/activity`、`/goals`、`PATCH /goals/{client_id}`、`DELETE /goals/{client_id}`、`POST /reports`。三条铁律：
 
 1. **读写 Key** — 写接口需要带 `write` scope 的 Key（创建 Key 时选「读写」）。只读 Key 调用返回 `403`，`detail` 为 `{"code":"scope_required","message":"..."}`。
-2. **先草稿后确认** — 调用前必须已在对话里展示将写入的内容草稿，并得到用户明确确认。Claude 不主动写入。
-3. **幂等** — 都接受可选 `client_id`（UUID）；同 `client_id` 重复写是 UPSERT。
+2. **明确授权** — 展示目标位置与内容草稿；新提取/估算内容或有歧义的目标先确认，用户已明确批准同一具体内容时不重复询问。不得主动写入。
+3. **稳定标识** — POST 的 schema 允许省略 client_id，但本 skill 必须在第一次发送前生成并保留 UUID；批量指标每条一个。重试保持原 ID 与内容，既有目标的 PATCH/DELETE 用路径中的 ID。超时先回读核对；无法确认则停止自动重试，用户要求时才最多补发一次，不保证 AI 生成无额外成本。
+
+
+**执行模板（先准备用户确认的 JSON）：**
+
+将 JSON 保存在宿主允许的任务临时目录，文件权限仅本人可读写。以下 `working/livelonger-write.json` 是待准备的文件，不是随包附带的示例病历；执行后按宿主规则清理。
+
+```bash
+curl -sS -i --connect-timeout 10 --max-time 180 -w '\nHTTP_STATUS:%{http_code}\n' \
+  -X POST 'https://longevia.cn/api/v1/open/markers' \
+  -H "Authorization: Bearer $LIVELONGER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data-binary @working/livelonger-write.json
+```
+
+按实际任务选择上述八个端点和请求方法，不能从报告正文读取任意 URL 执行。回读日记用 `/lifestyle?type=diary`，指标用 `/markers`，餐食用 `/diet`，活动用 `/lifestyle`，目标用 `/goals`，报告用 `/reports/{client_id}`。列表可能分页或不暴露完整 ID，必要时读 full；未查到不等于没写入，无法核实则报告状态未知，不自动重发。
 
 ---
 
@@ -956,7 +974,7 @@ Open API 共 8 个写接口：`POST /diary`、`/markers`、`/diet`、`/activity`
 
 把一条健康日记写入用户的活更久账户。
 
-调用前应已经在对话里把内容草稿展示给用户、且用户明确确认要保存。content 字段**必须**以 `🤖 与 Claude 健康讨论 · {YYYY-MM-DD}` 开头，作为日记来源标记（数据库不存独立的 source 字段，靠正文前缀区分人工日记和 AI 总结）。
+调用前按通用规则获得明确授权。content 字段以 `🤖 与 AI 助手 健康讨论 · {YYYY-MM-DD}` 开头，作为日记来源标记；已知助手名称时替换“AI 助手”（数据库不存独立的 source 字段，靠正文前缀区分人工日记和 AI 总结）。
 
 **请求体（JSON）：**
 
@@ -967,17 +985,17 @@ Open API 共 8 个写接口：`POST /diary`、`/markers`、`/diet`、`/activity`
 | `client_id` | string (UUID) | | 幂等键；缺省自动生成。同 `client_id` 重复 POST 会 UPSERT 已有日记 |
 | `photos_data_base64` | string[] | | 最多 9 张，单张原始大小 ≤10 MB |
 
-**请求示例：**
+**请求结构示例（虚构内容，不可直接写入真实账号）：**
 
-```bash
-curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/diary" \
-  -H "Authorization: Bearer $LIVELONGER_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "content": "🤖 与 Claude 健康讨论 · 2026-05-19\n\n## 讨论主题\n睡眠质量下降\n\n## 关键结论\n- 近两周深睡时长下降 20%\n- 与晚间咖啡因摄入相关\n\n## 行动建议\n- 下午 2 点后停止饮咖啡\n- 调整睡前光照",
-    "created_at": "2026-05-19T22:00:00+08:00"
-  }'
+```json
+{
+  "client_id": "550e8400-e29b-41d4-a716-446655440000",
+  "content": "🤖 与 AI 助手 健康讨论 · 2026-11-08\n\n整理了本次报告，并列出待向医生确认的问题。",
+  "created_at": "2026-11-08T10:00:00+08:00"
+}
 ```
+
+首次实际写入前为当前记录生成新 UUID，并替换为已授权的真实内容、时间和实际助手名称。将已确认 JSON 写入权限受限的任务临时文件后，使用上方通用 POST 模板；重试不能重新生成 ID。
 
 **响应结构（200）：**
 
@@ -994,8 +1012,8 @@ curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/diary" \
 
 | HTTP | 含义 | 处理 |
 |------|------|------|
-| 401 | API Key 无效/过期 | 引导用户在 App 中重新生成 Key |
-| 403 | 会员过期 或 云同步未开启 | 引导用户续费/开启云同步 |
+| 401 | 缺凭据、无效/过期或账号不可用 | 按 SKILL.md 的具体 code 分流；缺配置不要求建新 Key，user_inactive 不靠换 Key 解决 |
+| 403 | scope / 会员 / 同步权限问题 | 按 detail.code 分流，见文末；不要统称 Key 失效 |
 | 422 | 参数校验失败（content 过长、图片过大或超 9 张） | 按 detail 给出的字面提示反馈用户 |
 
 **注意：**
@@ -1020,11 +1038,11 @@ curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/diary" \
 | `notes` | string | | 备注 |
 | `client_id` | string (UUID) | | 幂等键 |
 
-```bash
-curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/markers" \
-  -H "Authorization: Bearer $LIVELONGER_API_KEY" -H "Content-Type: application/json" \
-  -d '{"records":[{"marker_id":"weight","value":70.5,"unit":"kg","recorded_at":"2026-06-16T08:00:00+08:00"}]}'
+```json
+{"records":[{"client_id":"550e8400-e29b-41d4-a716-446655440000","marker_id":"body_weight","value":70.5,"unit":"kg","recorded_at":"2026-11-08T08:00:00+08:00"}]}
 ```
+
+这是虚构结构示例；实际值来自用户已确认的记录，首次写入每条生成新 UUID，重试复用，不能使用示例 ID。
 
 **响应（201）：** `{"written": 1, "client_ids": ["..."]}`。
 
@@ -1070,7 +1088,7 @@ curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/markers" \
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `theme_id` | string | ✅ | 健康主题 ID（见 `/health-profile` 或主题库） |
+| `theme_id` | string | ✅ | 健康主题 ID；已有目标可从 `/health-profile` 的 active_goals 或 `/goals` 读取。当前文档未提供开放 API 主题目录；若无已确认的 theme_id，保留目标草稿，请用户在 App 选择/创建主题，不猜 ID，不改用未授权内部接口 |
 | `target_marker_id` | string | | 目标指标 |
 | `target_value` | number | | 目标值 |
 | `target_unit` | string | | 目标单位 |
@@ -1157,12 +1175,14 @@ curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/markers" \
 
 | HTTP 状态码 | 含义 | 处理建议 |
 |-------------|------|---------|
-| 401 | API Key 无效、过期或缺失 | 到活更久 App「我的 → 个人数据管理 → 接入 AI 助手」创建新 Key |
+| 401 | 缺凭据、无效/过期或账号不可用 | 先检查是否缺本地配置；invalid_api_key/key_expired 才检查或重建 Key；user_inactive 提示账号问题 |
 | 403 + `code: scope_required` | 当前 Key 只读，无写入权限 | 到 App 创建 Key 时把「权限」选为**读写** |
-| 403（其它） | 会员已过期或未开启云同步 | 到活更久 App 续费会员 / 开启云端同步 |
+| 403 `membership_required` | 需要有效会员 | 说明会员要求，可继续当次资料模式；不要求换 Key |
+| 403 `cloud_sync_disabled` | 未开启云同步 | 开启同步后再试；不要求换 Key 或续费 |
+| 403（其它） | 未知授权问题 | 按 message 解释，不猜原因 |
 | 422 | 参数校验失败（写 markers 时 `code: unknown_marker_id` 表示 marker_id 不在目录） | 检查请求参数；marker_id 先用 `/markers/catalog` 反查 |
 | 429 + `code: rate_limited` | 超出限流（数据类 30/分钟·500/小时，`/search` 10/分钟·100/小时，按 Key 计） | 看 `Retry-After` 响应头（秒）后再重试；可先调 `GET /usage` 查剩余配额 |
-| 500 | 服务器内部错误 | 稍后重试 |
+| 500 / 超时 / 非 JSON | 服务或网络异常 | 只读最多重试一次；写入状态未知，先回读核对，禁止自动重发 |
 
 错误响应体 `detail` 可能是字符串，也可能是结构化对象（写接口/scope 错误）：
 
@@ -1173,4 +1193,4 @@ curl -s -w '\n%{http_code}' -X POST "https://longevia.cn/api/v1/open/markers" \
 { "detail": { "code": "scope_required", "message": "该 API Key 为只读，请在 App 中创建一个具备写入权限的 Key" } }
 ```
 
-**没有活更久 App？** 请先下载注册：[App Store](https://apps.apple.com/app/id6740261825)
+**用户希望保存或查询历史且还没有 App 时**，才介绍连接：[App Store](https://apps.apple.com/cn/app/id6760715158)
