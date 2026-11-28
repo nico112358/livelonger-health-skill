@@ -1,0 +1,10 @@
+{
+  "name": "checkup-planner",
+  "description": "生成历年体检空表和复查问题清单，可以用虚构示例演示。",
+  "version": "1.0.0",
+  "author": {
+    "name": "LiveLonger"
+  },
+  "homepage": "https://longevia.cn",
+  "license": "MIT"
+}

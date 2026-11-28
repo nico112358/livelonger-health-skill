@@ -1,0 +1,16 @@
+{
+  "name": "livelonger-tools",
+  "owner": {
+    "name": "LiveLonger"
+  },
+  "plugins": [
+    {
+      "name": "checkup-planner",
+      "source": "./plugins/checkup-planner",
+      "description": "生成可在自己设备上填写的年度体检对照表，保留两年的单位、参考范围和原件页码。"
+    }
+  ],
+  "metadata": {
+    "description": "活更久提供的中文记录模板和资料整理技能。"
+  }
+}

@@ -4,6 +4,21 @@
 
 Organize checkup reports, compare lab results across dates, and prepare questions for your clinician. No LiveLonger account or key is needed for reports you provide. Connect LiveLonger only when you want cloud history or write-back.
 
+## 在 Claude 里先试一张空表
+
+如果你只想整理一张表，可以从轻量版开始。它使用空表和虚构示例，无需提供个人报告或活更久账号。
+
+**Claude Code**：在会话中依次运行
+
+```text
+/plugin marketplace add nico112358/livelonger-health-skill
+/plugin install checkup-planner@livelonger-tools
+```
+
+在新会话里输入 `/checkup-planner:checkup-layout`，例如「给我一张适合打印的两年体检空表」。该插件由活更久的 GitHub 仓库分发。
+
+**Claude 网页或桌面客户端**：在支持自定义技能上传的账号中，[下载技能 ZIP](https://github.com/nico112358/livelonger-health-skill/releases/download/claude-checkup-v1.0.0/checkup-layout.zip)，从个人技能管理页上传并启用。也可直接[下载空白模板](https://github.com/nico112358/livelonger-health-skill/releases/download/checkup-planner-v1.0.0/checkup-template.md)。
+
 ## 安装后，直接试一句
 
 ```text
